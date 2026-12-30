@@ -1,0 +1,63 @@
+{
+  "name": "dsh-session-archive-room",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "DSH 归档室：独立的已归档会话管理页面，带一个自动把归档会话归入分区、必要时新建分区的 AI 分类员。",
+  "icon": "./icon.svg",
+  "main": "./index.mjs",
+  "engines": {
+    "dsh": ">=0.4.0-rc.2 <0.5.0-0",
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "lib",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "说明.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "session-archive",
+    "classification"
+  ],
+  "author": "malila2258",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/malila2258/dsh-session-archive-room.git"
+  },
+  "homepage": "https://github.com/malila2258/dsh-session-archive-room#readme",
+  "bugs": {
+    "url": "https://github.com/malila2258/dsh-session-archive-room/issues"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check index.mjs && node --check lib/client.js && node --check lib/classifier.mjs && node --check lib/digest.mjs && node --check lib/errors.mjs && node --check lib/llm.mjs && node --check lib/routes.mjs && node --check lib/service.mjs && node --check lib/state.mjs && node --check lib/store.mjs"
+  },
+  "license": "MIT"
+}
