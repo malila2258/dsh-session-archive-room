@@ -15,7 +15,7 @@ A standalone management panel for archived sessions in DSH (DeepSeek Harness), w
   - **Conversation summary** (default): sends the title, workspace name, and a bounded conversation digest. The digest character budget is configurable (500–30000, default 5000).
   - **Session title only** (cheapest in tokens): sends only the title, workspace name, and the category list, with no conversation content. Useful when titles are self-explanatory.
 - **Correctable and lockable**: uncertain AI results go to "Needs confirmation" first. Once you move a session manually or accept a suggestion, it is locked to manual ownership and auto-classification never overrides it.
-- **Category management**: create, rename, edit descriptions, merge, delete, and reorder categories by dragging the `⋮⋮` handle or using the Up / Down keys.
+- **Category management**: create, rename, edit descriptions, merge, delete, and reorder categories by dragging a category row directly, or by focusing a category and using the Up / Down keys.
 - **Safe restore**: restoring only calls the host's `workspaceRegistry.unarchiveSession`. Session content, logs, and the host's native archive set are never modified directly by this plugin.
 - **Recoverable data**: categories, assignments, suggestions, holds, and failures live in `$DSH_HOME/session-archive-room/state.json` on this machine (default `~/.dsh/session-archive-room/state.json`), written atomically with a `.bak` backup. If the main file is corrupt it recovers from the backup; if neither is usable it enters read-only protection instead of overwriting evidence on disk.
 
@@ -24,7 +24,7 @@ Whether archived rows in the sidebar are hidden, and whether the "More actions �
 ## Using the page
 
 1. Open **Archive Room** in the sidebar.
-2. Left navigation: **All archived / Needs confirmation / Needs sorting** and each category; at the bottom you can create or manage categories. Each category has a `⋮⋮` drag handle on the left. Drag it (or drag the whole row) to change category order; the order saves when you let go. With the handle focused, **Up / Down** keys move the category one position at a time.
+2. Left navigation: **All archived / Needs confirmation / Needs sorting** and each category; at the bottom you can create or manage categories. Drag a category row to change category order; the order saves when you let go. With a category focused, **Up / Down** keys move it one position at a time.
 3. An archived session card shows its title, workspace, last activity time, status badge, classification reason, and model. Actions:
    - **Restore / Restore and open**: restore it to its original location, or restore and open it directly.
    - **Reclassify / Send to classifier**: clear the current assignment or hold and let the classifier decide again.
@@ -35,7 +35,7 @@ Whether archived rows in the sidebar are hidden, and whether the "More actions �
    - Suggestion to create a category: edit the name and description before "Accept and create", or file into an existing category instead. If a category with that name already exists (or you rename it to an existing name), the card says so and changes the action to "Accept and use existing"; accepting reuses that category without creating a duplicate or overwriting its description.
    - You can also ignore a suggestion (recorded as a hold, so it is not auto-classified again) or view its preview.
 5. **Needs sorting** holds unassigned sessions, ignored ones, sessions whose category was deleted, failed classifications, and sessions whose content changed and needs reclassification. The "Sort pending" button at the top hands these (excluding sessions with pending suggestions, held or deleted-category sessions, and sessions currently queued / being classified) to the classifier manually.
-6. **Settings**: interface language (Follow DSH / Simplified Chinese / English, default Follow DSH; saving switches this panel immediately and decides the language used by future AI classifications), auto-organize toggle (**off by default**; auto-classification only runs after you turn it on), classification input (conversation summary / session title only), digest character budget (500–30000, default 5000, used only in summary mode), and classification model (leave empty to follow the host default, or pin `provider/model`). If the model is unavailable it reports an error instead of silently switching models. Manual moves and manual "Send to classifier" always work, regardless of the auto-organize toggle.
+6. **Settings**: interface language (Follow DSH / Simplified Chinese / English, default Follow DSH; saving switches this panel immediately and decides the language used by future AI classifications), auto-organize toggle (**off by default**; auto-classification only runs after you turn it on), classification input (conversation summary / session title only), digest character budget (500–30000, default 5000, used only in summary mode), and classification model (one dropdown: follow the host default model or pin one available model). If a pinned model is unavailable it reports an error instead of silently switching models. Manual moves and manual "Send to classifier" always work, regardless of the auto-organize toggle.
 
 ## Installation
 
@@ -99,7 +99,7 @@ If the companion fork of the session manager plugin is also installed (distribut
 ## Development
 
 ```bash
-npm test          # node --test test/*.test.mjs (84 tests)
+npm test          # node --test test/*.test.mjs (85 tests)
 npm run check     # node --check for the entry, server modules, and client script
 ```
 

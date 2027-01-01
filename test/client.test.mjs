@@ -372,14 +372,14 @@ test('手动语言偏好覆盖界面与日期格式，但请求头仍上报宿�
   assert.equal(calls[1].init.headers['x-dsh-locale'], 'zh');
 });
 
-test('设置弹窗：标题与保存栏固定，正文在独立滚动区，互不覆盖', () => {
+test('设置弹窗：保持常规高度，标题与保存栏固定，模型只用一个下拉框', () => {
   const { plugin } = loadPlugin();
   const h = makeCtx({ locale: makeLocale('zh') });
   plugin.apply(h.ctx);
   const t = plugin.__test;
   const tree = t.SettingsModal({
     prefs: { autoClassify: false, classifyMode: 'summary', summaryBudget: 5000, model: '', language: 'zh' },
-    models: { loading: false, list: [], error: '' },
+    models: { loading: false, list: [{ id: 'provider/default-model', isDefault: true }, { id: 'provider/other', isDefault: false }], error: '' },
     onLoadModels: function () {}, onClose: function () {}, onSaved: function () {},
   });
   assert.equal(tree.props.className, 'dsar-modalSettings', '设置弹窗使用独立布局，不改其他弹窗的滚动方式');
@@ -399,8 +399,42 @@ test('设置弹窗：标题与保存栏固定，正文在独立滚动区，互�
   assert.ok(contains(scroll, function (node) { return node.props && node.props.id === 'dsar-language'; }), '语言选择在可滚动正文内');
   assert.ok(contains(bottom, function (node) { return node.props && node.props.className === 'dsar-modalFoot'; }), '取消与保存按钮在固定底栏内');
   assert.ok(!contains(scroll, function (node) { return node.props && node.props.className === 'dsar-modalFoot'; }), '保存按钮不随正文滚走');
+  assert.ok(contains(scroll, function (node) { return node.props && node.props.id === 'dsar-model-select'; }), '模型选择是一个下拉框');
+  const modelSelects = [];
+  (function collect(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.props && node.props.id === 'dsar-model-select') modelSelects.push(node);
+    const kids = node.props && node.props.children;
+    if (Array.isArray(kids)) kids.forEach(collect); else collect(kids);
+  })(scroll);
+  assert.equal(modelSelects.length, 1);
+  const modelOptions = [];
+  modelSelects[0].props.children.filter(Boolean).forEach(function (child) { if (Array.isArray(child)) modelOptions.push(...child); else modelOptions.push(child); });
+  assert.deepEqual(modelOptions.map(function (option) { return option.props.value; }), ['', 'provider/default-model', 'provider/other']);
+  assert.ok(modelOptions[1].props.children.includes('（宿主默认）'));
+  assert.ok(!contains(scroll, function (node) { return node.props && node.props.id === 'dsar-model-input'; }), '不再使用文本输入');
+  assert.ok(!contains(scroll, function (node) { return node.props && typeof node.props.className === 'string' && node.props.className.indexOf('dsar-modelChip') >= 0; }), '不再常驻显示模型快捷列表');
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
-  assert.ok(source.includes('.dsar-modalSettings{max-height:100%;overflow:hidden;padding-bottom:0}'));
+  assert.ok(source.includes('.dsar-modalSettings{overflow:hidden;padding-bottom:0}'), '不再强制撑满宿主高度，沿用普通弹窗最大高度');
+  assert.ok(!source.includes('.dsar-modalSettings{max-height:100%'));
   assert.ok(source.includes('.dsar-formScroll{display:flex;flex-direction:column;gap:11px;flex:1 1 auto;min-height:0;overflow-y:auto'));
   assert.ok(source.includes('.dsar-formBottom{flex:none;'));
+  assert.ok(source.includes('.dsar-modalSettings .dsar-fieldLabel{font-size:13px}'));
+  assert.ok(source.includes('.dsar-modalSettings .dsar-fieldHint{font-size:12px;line-height:1.6}'));
+  assert.ok(!source.includes('dsar-modelChips'));
+});
+
+test('分区导航去掉拖拽手柄和提示，整行仍可鼠标拖动，分类按钮可用方向键排序', () => {
+  const { plugin } = loadPlugin();
+  const h = makeCtx({ locale: makeLocale('zh') });
+  plugin.apply(h.ctx);
+  const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
+  assert.ok(!source.includes('dsar-dragHandle'), '不再显示 ⋮⋮ 拖动手柄');
+  assert.ok(!source.includes("'main.dragHint'"), '不再显示拖动提示');
+  assert.ok(!source.includes('拖动 ⋮⋮ 调整分区顺序'));
+  assert.ok(!source.includes('dsar-sideHint'), '提示样式一并清理');
+  assert.ok(source.includes('draggable: canReorder'), '分区行仍可整行拖动');
+  assert.ok(source.includes("onKeyDown: canReorder ? function (event) {"), '分类按钮保留方向键排序');
+  assert.equal(plugin.__test.messages.zh['main.dragHint'], undefined);
+  assert.equal(plugin.__test.messages.en['main.dragCategoryTitle'], undefined);
 });
