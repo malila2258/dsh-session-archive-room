@@ -1,9 +1,9 @@
 {
   "name": "dsh-session-archive-room",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
-  "description": "DSH 归档室：独立的已归档会话管理页面，带一个自动把归档会话归入分区、必要时新建分区的 AI 分类员。",
+  "description": "Archive Room for DeepSeek Harness: a panel for managing archived sessions, with an AI classifier that files them into categories and creates new ones when needed.",
   "icon": "./icon.svg",
   "main": "./index.mjs",
   "engines": {
@@ -15,6 +15,7 @@
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
@@ -22,9 +23,12 @@
     "lib",
     "cordis.patch.yml",
     "icon.svg",
+    "locale",
     "README.md",
-    "CHANGELOG.md",
-    "说明.md"
+    "README.en.md",
+    "说明.md",
+    "DESIGN.en.md",
+    "CHANGELOG.md"
   ],
   "keywords": [
     "dsh",
@@ -51,13 +55,14 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-runtime",
-        "@deepseek-ai/dsh-client-ui-workspace"
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-locale"
       ]
     }
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node --check index.mjs && node --check lib/client.js && node --check lib/classifier.mjs && node --check lib/digest.mjs && node --check lib/errors.mjs && node --check lib/llm.mjs && node --check lib/routes.mjs && node --check lib/service.mjs && node --check lib/state.mjs && node --check lib/store.mjs"
+    "check": "node --check index.mjs && node --check lib/client.js && node --check lib/classifier.mjs && node --check lib/digest.mjs && node --check lib/errors.mjs && node --check lib/i18n.mjs && node --check lib/llm.mjs && node --check lib/routes.mjs && node --check lib/service.mjs && node --check lib/state.mjs && node --check lib/store.mjs"
   },
   "license": "MIT"
 }

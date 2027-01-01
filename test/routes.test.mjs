@@ -175,21 +175,80 @@ test('GET state/models 与 POST 预览、归类、重新分类、恢复、建议
 
 test('业务错误映射可读 JSON：保留状态码和 code，未知错误为 500', async () => {
   const { service } = makeFakeService({
-    preview: async () => { throw new ArchiveError('NOT_ARCHIVED', '这个会话当前不在归档中', 409); },
-    createCategory: async () => { throw new ArchiveError('DUPLICATE_CATEGORY', '已有同名分区', 409); },
+    preview: async () => { throw new ArchiveError('NOT_ARCHIVED', 'errors.notArchived', {}, 409); },
+    createCategory: async () => { throw new ArchiveError('DUPLICATE_CATEGORY', 'errors.duplicateCategory', { name: '编程开发' }, 409); },
     assignManual: async () => { throw new Error('boom-secret'); },
   });
   const handler = createHandler(service);
   let res = await invoke(handler, { method: 'POST', path: '/preview', body: { sessionId: 'x' } });
   assert.equal(res.status, 409);
   assert.deepEqual(res.json, { ok: false, error: { code: 'NOT_ARCHIVED', message: '这个会话当前不在归档中' } });
-  res = await invoke(handler, { method: 'POST', path: '/categories', body: { op: 'create', name: '编程开发', description: '写代码' } });
+  // 带英文请求头时：code 与状态码不变，message 为英文
+  res = await invoke(handler, { method: 'POST', path: '/preview', body: { sessionId: 'x' }, headers: { 'x-dsh-locale': 'en' } });
   assert.equal(res.status, 409);
-  assert.equal(res.json.error.code, 'DUPLICATE_CATEGORY');
+  assert.deepEqual(res.json, { ok: false, error: { code: 'NOT_ARCHIVED', message: 'This session is not currently archived' } });
+  res = await invoke(handler, { method: 'POST', path: '/categories', body: { op: 'create', name: '编程开发', description: '写代码' }, headers: { 'x-dsh-locale': 'en' } });
+  assert.equal(res.status, 409);
+  assert.deepEqual(res.json.error, { code: 'DUPLICATE_CATEGORY', message: 'A category with this name already exists: 编程开发' });
   res = await invoke(handler, { method: 'POST', path: '/sessions/assign', body: { sessionId: 's1', categoryId: 'c' } });
   assert.equal(res.status, 500);
   assert.equal(res.json.error.code, 'INTERNAL_ERROR');
+  assert.equal(res.json.error.message, '归档室处理失败');
   assert.equal(res.json.ok, false);
+  res = await invoke(handler, { method: 'POST', path: '/sessions/assign', body: { sessionId: 's1', categoryId: 'c' }, headers: { 'x-dsh-locale': 'en' } });
+  assert.equal(res.status, 500);
+  assert.deepEqual(res.json, { ok: false, error: { code: 'INTERNAL_ERROR', message: 'Archive Room could not complete the request' } });
+});
+
+test('x-dsh-locale 决定返回语言并上报给服务；缺省请求保持中文且不覆盖偏好', async () => {
+  const seen = [];
+  const { service } = makeFakeService({
+    noteLocale(locale) { seen.push(['noteLocale', locale]); },
+    getState: async (locale) => { seen.push(['getState', locale]); return { locale: locale }; },
+    getModels: async (locale) => { seen.push(['getModels', locale]); return [{ id: 'prov/m', provider: 'prov', model: 'm', label: locale === 'en' ? 'Current default' : '当前默认' }]; },
+    preview: async (sessionId, locale) => { seen.push(['preview', sessionId, locale]); return { sessionId, locale: locale, messages: [], totalMessages: 0, truncated: false }; },
+    requeueSession: async (sessionId, locale) => { seen.push(['requeueSession', sessionId, locale]); return { queued: true, fingerprint: 'fp' }; },
+    requeueInbox: async (locale) => { seen.push(['requeueInbox', locale]); return { queued: 0 }; },
+  });
+  const handler = createHandler(service);
+  let res = await invoke(handler, { headers: { 'x-dsh-locale': 'en-US' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.data, { locale: 'en' });
+  assert.deepEqual(seen.shift(), ['noteLocale', 'en']);
+  assert.deepEqual(seen.shift(), ['getState', 'en']);
+  res = await invoke(handler, { path: '/models', headers: { 'x-dsh-locale': 'fr' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.data.models[0].label, 'Current default');
+  assert.deepEqual(seen.shift(), ['noteLocale', 'en'], '非 zh 一律归一到 en');
+  assert.deepEqual(seen.shift(), ['getModels', 'en']);
+  res = await invoke(handler, { headers: { 'x-dsh-locale': 'zh-CN' } });
+  assert.deepEqual(seen.shift(), ['noteLocale', 'zh']);
+  assert.deepEqual(seen.shift(), ['getState', 'zh']);
+  // 没有语言头的旧客户端：按中文输出，不改变已保存的偏好
+  res = await invoke(handler, {});
+  assert.equal(res.status, 200);
+  assert.equal(seen.some((entry) => entry[0] === 'noteLocale'), false);
+  assert.deepEqual(seen.shift(), ['getState', 'zh']);
+  res = await invoke(handler, { method: 'POST', path: '/preview', body: { sessionId: 's1' }, headers: { 'x-dsh-locale': 'en' } });
+  assert.equal(res.json.data.locale, 'en');
+  assert.deepEqual(seen.shift(), ['noteLocale', 'en']);
+  assert.deepEqual(seen.shift(), ['preview', 's1', 'en']);
+  res = await invoke(handler, { method: 'POST', path: '/sessions/requeue', body: { sessionId: 's1' }, headers: { 'x-dsh-locale': 'en-GB' } });
+  assert.deepEqual(seen.shift(), ['noteLocale', 'en']);
+  assert.deepEqual(seen.shift(), ['requeueSession', 's1', 'en']);
+  res = await invoke(handler, { method: 'POST', path: '/sessions/requeue', body: { scope: 'inbox' } });
+  assert.deepEqual(seen.shift(), ['requeueInbox', 'zh']);
+
+  // 路由层的错误也本地化
+  res = await invoke(handler, { method: 'POST', path: '/state', body: {}, headers: { 'x-dsh-locale': 'en' } });
+  assert.equal(res.status, 405);
+  assert.deepEqual(res.json.error, { code: 'METHOD_NOT_ALLOWED', message: 'This endpoint requires GET' });
+  res = await invoke(handler, { path: '/nope', headers: { 'x-dsh-locale': 'en' } });
+  assert.equal(res.status, 404);
+  assert.equal(res.json.error.message, 'Unknown API endpoint');
+  res = await invoke(handler, { headers: { 'x-dsh-locale': 'en' } }, { principal: { kind: 'guest' } });
+  assert.equal(res.status, 403);
+  assert.equal(res.json.error.message, 'Only the local owner can access Archive Room');
 });
 
 test('installRoutes 注册前缀路由并返回 disposer', () => {

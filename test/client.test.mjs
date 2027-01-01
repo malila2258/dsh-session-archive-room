@@ -5,9 +5,12 @@ import vm from 'node:vm';
 
 const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
 
-function loadPlugin() {
+function loadPlugin(options = {}) {
   let captured = null;
+  const lang = options.lang === undefined ? 'zh-CN' : options.lang;
   const sandbox = { window: { __ModuleLoader__: { load(definition) { captured = definition; } } } };
+  if (lang) sandbox.document = { documentElement: { lang: lang } };
+  if (options.fetch) sandbox.fetch = options.fetch;
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
   assert.ok(captured, 'client registers with window.__ModuleLoader__');
   const reactStub = { createElement: function (type, props) { return { type: type, props: props || {} }; }, useState: function (v) { return [v, function () {}]; }, useEffect: function () {}, useCallback: function (fn) { return fn; }, useRef: function (v) { return { current: v }; }, useMemo: function (fn) { return fn(); } };
@@ -15,10 +18,31 @@ function loadPlugin() {
   return { captured, plugin, reactStub };
 }
 
-function makeCtx() {
+function makeLocale(active = 'zh') {
+  const dicts = [];
+  const listeners = new Set();
+  const state = { active: active === 'zh' ? 'zh' : 'en', revision: 0 };
+  function lookup(key, params) {
+    const dict = dicts.length > 0 ? (dicts[0].dict[state.active] || dicts[0].dict.en) : {};
+    let template = dict[key];
+    if (typeof template !== 'string') return key;
+    if (params) template = template.replace(/\{(\w+)\}/g, function (match, name) { return Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match; });
+    return template;
+  }
+  const locale = {
+    register(ns, dict) { dicts.push({ ns: ns, dict: dict }); return function () {}; },
+    bind() { return lookup; },
+    getSnapshot() { return { active: state.active, revision: state.revision }; },
+    subscribe(fn) { listeners.add(fn); return function () { listeners.delete(fn); }; },
+  };
+  return { locale: locale, dicts: dicts, state: state, listeners: listeners, lookup: lookup };
+}
+
+function makeCtx(options = {}) {
   const registrations = [];
   const injected = [];
   const effects = [];
+  const loc = options.locale === undefined ? makeLocale('zh') : options.locale;
   const ctx = {
     slots: {
       register(spec, component) { const record = { spec: spec, component: component, disposed: false }; registrations.push(record); return { dispose() { record.disposed = true; } }; },
@@ -27,14 +51,15 @@ function makeCtx() {
     effect(fn, label) { const cleanup = fn(); effects.push({ label: label, cleanup: cleanup }); },
     get() { return null; },
   };
-  return { ctx, registrations, injected, effects };
+  if (loc) ctx.locale = loc.locale;
+  return { ctx, registrations, injected, effects, locale: loc };
 }
 
 test('客户端清单：只注册 main 与 sidebar.panellist，不占用原生侧栏工作区', () => {
   const { captured, plugin } = loadPlugin();
   assert.equal(captured.id, 'dsh-session-archive-room');
   assert.equal(plugin.name, 'dsh-session-archive-room');
-  assert.deepEqual(Array.from(plugin.inject), ['slots']);
+  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale']);
   const h = makeCtx();
   plugin.apply(h.ctx);
   const names = h.registrations.map((record) => record.spec.name);
@@ -42,14 +67,26 @@ test('客户端清单：只注册 main 与 sidebar.panellist，不占用原生�
   assert.deepEqual(h.injected, ['main', 'sidebar.panellist']);
   const main = h.registrations[0];
   assert.equal(main.spec.key, 'session-archive-room');
+  assert.equal(main.spec.locale, 'dsh-session-archive-room');
   assert.equal(typeof main.component, 'function');
   const side = h.registrations[1];
   assert.equal(side.spec.id, 'session-archive-room');
   assert.equal(side.spec.order, 30);
+  assert.equal(side.spec.locale, 'dsh-session-archive-room');
   assert.equal(side.spec.label(), '归档室');
   assert.equal(typeof side.component, 'function');
   assert.ok(!names.includes('sidebar.workspaces'), '不抢原生侧栏');
   assert.ok(!names.includes('settings.section'));
+  // 字典注册与随宿主语言切换
+  assert.equal(h.locale.dicts.length, 1);
+  assert.equal(h.locale.dicts[0].ns, 'dsh-session-archive-room');
+  const dict = h.locale.dicts[0].dict;
+  assert.deepEqual(Object.keys(dict.zh).sort(), Object.keys(dict.en).sort());
+  assert.equal(dict.zh['nav.title'], '归档室');
+  assert.equal(dict.en['nav.title'], 'Archive Room');
+  assert.equal(side.spec.label(), '归档室');
+  h.locale.state.active = 'en';
+  assert.equal(side.spec.label(), 'Archive Room');
 });
 
 test('样式注入可清理、幂等，使用宿主主题变量', () => {
@@ -88,8 +125,9 @@ test('样式注入可清理、幂等，使用宿主主题变量', () => {
   assert.ok(tag.textContent.includes('--dsw-alias-bg-layer-1'));
   assert.ok(tag.textContent.includes('.dsar-drawer'));
   assert.ok(tag.textContent.includes('@media (max-width:760px)'));
-  assert.ok(h2.effects.length >= 1 && h2.effects[0].label.includes('styles'));
-  h2.effects[0].cleanup();
+  const stylesEffect = h2.effects.find((entry) => entry.label.includes('styles'));
+  assert.ok(stylesEffect, '样式注入 effect 已注册');
+  stylesEffect.cleanup();
   assert.equal(document.head.children.length, 0);
   assert.equal(tag.parentNode, null);
 });
@@ -212,4 +250,87 @@ test('摘要预算解析：仅接受 500–30000 的整数', () => {
   assert.equal(t.parseSummaryBudget(''), null);
   assert.equal(t.parseSummaryBudget(null), null);
   assert.equal(t.parseSummaryBudget(0), null);
+});
+
+test('英文回退：无中文宿主语言时纯函数输出英文，词典键与占位符完全对齐', () => {
+  const { plugin } = loadPlugin({ lang: 'en-US' });
+  const t = plugin.__test;
+  const now = 1_700_000_000_000;
+  assert.equal(t.formatRelativeTime(0, now), 'Unknown time');
+  assert.equal(t.formatRelativeTime(now - 10_000, now), 'Just now');
+  assert.equal(t.formatRelativeTime(now - 5 * 60_000, now), '5 min ago');
+  assert.equal(t.formatRelativeTime(now - 3 * 3_600_000, now), '3 hr ago');
+  assert.equal(t.formatRelativeTime(now - 2 * 86_400_000, now), '2 d ago');
+  assert.match(t.formatRelativeTime(now - 30 * 86_400_000, now), /^[A-Z][a-z]{2} \d{1,2}$/);
+  assert.match(t.formatRelativeTime(now - 400 * 86_400_000, now), /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
+  assert.equal(t.formatWait(30_000), '30 seconds');
+  assert.equal(t.formatWait(5 * 60_000), '5 minutes');
+  assert.equal(t.formatWait(2 * 3_600_000), '2 hours');
+  assert.deepEqual(JSON.parse(JSON.stringify(t.statusInfo({ status: 'classified', origin: 'ai' }))), { text: 'AI classified', tone: 'success' });
+  assert.deepEqual(JSON.parse(JSON.stringify(t.statusInfo({ status: 'held', hold: { reason: 'category-deleted' } }))), { text: 'Category deleted', tone: 'muted' });
+  assert.equal(t.statusInfo({ status: 'hint' }).text, 'Needs review');
+
+  const zh = t.messages.zh;
+  const en = t.messages.en;
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort());
+  for (const key of Object.keys(zh)) {
+    assert.ok(typeof zh[key] === 'string' && zh[key].trim().length > 0, 'zh 文案非空: ' + key);
+    assert.ok(typeof en[key] === 'string' && en[key].trim().length > 0, 'en 文案非空: ' + key);
+    assert.ok(!/[\u4e00-\u9fff]/.test(en[key]), '英文文案不含中文: ' + key);
+    const placeholders = (text) => Array.from(text.matchAll(/\{(\w+)\}/g)).map((m) => m[1]).sort().join(',');
+    assert.equal(placeholders(zh[key]), placeholders(en[key]), '占位符一致: ' + key);
+  }
+  // 旧数据里的中文手动归类理由也会按当前界面语言显示
+  assert.equal(t.localizedReasonText('manual'), 'Manually filed');
+  assert.equal(t.localizedReasonText('\u624b\u52a8\u5f52\u7c7b'), 'Manually filed');
+  assert.equal(t.localizedReasonText('分类员写的中文理由'), '分类员写的中文理由', 'AI 自由文本原样显示');
+});
+
+test('接口请求始终携带 x-dsh-locale，并随宿主语言切换；缺 locale 服务时降级', async () => {
+  const calls = [];
+  const fetchMock = async (url, init) => {
+    calls.push({ url: url, init: init });
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { reached: true } }) };
+  };
+  const { plugin } = loadPlugin({ lang: 'zh-CN', fetch: fetchMock });
+  const h = makeCtx({ locale: makeLocale('en') });
+  plugin.apply(h.ctx);
+  const t = plugin.__test;
+  assert.equal((await t.apiRequest('/state')).reached, true);
+  await t.apiRequest('/settings', { method: 'POST', body: { autoClassify: true } });
+  await t.apiRequest('/preview', { method: 'POST', body: { sessionId: 's1' } });
+  assert.equal(calls.length, 3);
+  for (const call of calls) {
+    assert.equal(call.init.headers['x-dsh-locale'], 'en');
+    assert.ok(call.url.startsWith('/dsh-session-archive-room/'));
+  }
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.headers['content-type'], undefined);
+  assert.equal(calls[1].init.headers['content-type'], 'application/json');
+  assert.equal(calls[1].init.headers['x-dsh-plugin'], 'dsh-session-archive-room');
+  h.locale.state.active = 'zh';
+  await t.apiRequest('/state');
+  assert.equal(calls[3].init.headers['x-dsh-locale'], 'zh');
+
+  // 没有 locale 服务时，用 documentElement.lang 决定语言并继续工作
+  const noLocale = { ctx: Object.assign({}, h.ctx), registrations: [], injected: [], effects: [] };
+  delete noLocale.ctx.locale;
+  noLocale.ctx.slots = h.ctx.slots;
+  noLocale.ctx.effect = h.ctx.effect;
+  const p2 = loadPlugin({ lang: 'zh-CN', fetch: fetchMock }).plugin;
+  p2.apply(noLocale.ctx);
+  await p2.__test.apiRequest('/state');
+  assert.equal(calls[4].init.headers['x-dsh-locale'], 'zh');
+  assert.equal(p2.__test.statusInfo({ status: 'inbox' }).text, '待整理');
+});
+
+test('客户端字典之外没有硬编码中文可见文案', () => {
+  const start = source.indexOf('const MESSAGES = {');
+  const marker = source.indexOf('let localeRuntime = null;');
+  assert.ok(start > 0 && marker > start);
+  const outside = source.slice(marker)
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/[^\n]*/g, '');
+  assert.ok(!/[\u4e00-\u9fff]/.test(outside), '字典之外不应残留中文字面量');
+  assert.ok(source.includes("const LOCALE_HEADER = 'x-dsh-locale';"));
 });

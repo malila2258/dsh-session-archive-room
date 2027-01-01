@@ -16,6 +16,7 @@ state.json.bak
 # 仅本地维护用的内部文件（不公开）
 .internal/
 交接说明.md
+.tmp-*
 
 # 系统与编辑器杂项
 .DS_Store

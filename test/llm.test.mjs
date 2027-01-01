@@ -94,3 +94,19 @@ test('listAvailableModels collects default and provider models without throwing'
   assert.equal(models[0].isDefault, true);
   assert.deepEqual(await listAvailableModels({ get: () => null }), []);
 });
+
+test('listAvailableModels 的默认项标签随 locale 切换', async () => {
+  const ctx = { get: (name) => name === 'agentDefaultModel'
+    ? { currentSelection: () => ({ provider: 'p1', model: 'm1' }) }
+    : { listProviders: () => [{ id: 'p1', name: '提供方' }], listModels: async () => [{ id: 'm1', name: '模型一' }, { id: 'm2', name: '模型二' }] } };
+  const zh = await listAvailableModels(ctx);
+  const en = await listAvailableModels(ctx, 'en-US');
+  const zhDefault = zh.find((item) => item.id === 'p1/m1');
+  const enDefault = en.find((item) => item.id === 'p1/m1');
+  assert.equal(zhDefault.isDefault, true);
+  assert.equal(enDefault.isDefault, true);
+  assert.equal(zhDefault.label, '当前默认：p1/m1');
+  assert.equal(enDefault.label, 'Current default: p1/m1');
+  assert.equal(zh.find((item) => item.id === 'p1/m2').label, '提供方 · 模型二');
+  assert.equal(en.find((item) => item.id === 'p1/m2').label, '提供方 · 模型二', '宿主提供的名称不属于插件文案，原样保留');
+});

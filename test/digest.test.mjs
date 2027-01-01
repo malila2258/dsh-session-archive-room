@@ -99,3 +99,39 @@ test('digest budget is adjustable and never affects the content fingerprint', ()
   assert.equal(buildDigest(events, { budget: 1 }).budget, 500);
   assert.equal(buildDigest(events, { budget: 999999 }).budget, 30000);
 });
+test('英文摘要标签与截断标记随 locale 切换，内容指纹跨语言不变', () => {
+  const events = [user('first question ' + 'x'.repeat(300)), user('second question ' + 'y'.repeat(300)), user('third question ' + 'z'.repeat(300)), assistant('final answer')];
+  const zh = buildDigest(events, { title: 'T', budget: 800 });
+  const en = buildDigest(events, { title: 'T', budget: 800, locale: 'en' });
+  const enUS = buildDigest(events, { title: 'T', budget: 800, locale: 'en-US' });
+  const fr = buildDigest(events, { title: 'T', budget: 800, locale: 'fr' });
+  assert.equal(zh.fingerprint, en.fingerprint);
+  assert.equal(en.fingerprint, enUS.fingerprint);
+  assert.equal(en.fingerprint, fr.fingerprint);
+  assert.match(zh.digestText, /【用户】/);
+  assert.match(zh.digestText, /【助手】/);
+  assert.match(zh.digestText, /〔中间有较早消息未纳入摘要〕/);
+  assert.match(zh.digestText, /〔以上为有界摘要，部分内容已省略或截断〕/);
+  assert.match(en.digestText, /^\[User\]\nfirst question/m);
+  assert.match(en.digestText, /\[User\]/);
+  assert.match(en.digestText, /\[Assistant\]\nfinal answer/);
+  assert.match(en.digestText, /\(Earlier messages not included in this digest\)/);
+  assert.match(en.digestText, /\(Bounded digest: some content was omitted or truncated\)/);
+  assert.ok(!/[【】〔〕]/.test(en.digestText));
+  assert.ok(!/[\u4e00-\u9fff]/.test(en.digestText));
+  assert.equal(enUS.digestText, en.digestText);
+  assert.equal(fr.digestText, en.digestText);
+
+  // 短英文摘要：只换角色标签，不加截断标记
+  const short = buildDigest([user('hello'), assistant('hi')], { title: '', locale: 'en' });
+  assert.equal(short.truncated, false);
+  assert.equal(short.digestText, '[User]\nhello\n\n[Assistant]\nhi');
+  assert.equal(short.fingerprint, buildDigest([user('hello'), assistant('hi')], { locale: 'zh' }).fingerprint);
+  // 默认（不传 locale）仍是中文
+  assert.match(buildDigest([user('hello')], { title: '' }).digestText, /^【用户】/);
+  // 截断单条消息的英文摘要仍带截断标记
+  const clipped = buildDigest([user('word '.repeat(250))], { title: '', locale: 'en', budget: 500 });
+  assert.equal(clipped.truncated, true);
+  assert.match(clipped.digestText, /\(Bounded digest:/);
+  assert.ok(!/[\u4e00-\u9fff]/.test(clipped.digestText));
+});

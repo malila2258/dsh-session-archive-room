@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { ArchiveStore } from '../lib/store.mjs';
 import { ArchiveService, MAX_AUTO_ATTEMPTS, RETRY_DELAYS_MS } from '../lib/service.mjs';
 import { ArchiveError } from '../lib/errors.mjs';
+import { localizeError } from '../lib/i18n.mjs';
 
 const userEvent = (text, time = 1000) => ({
   type: 'user/message', time, seq: 1,
@@ -222,7 +223,12 @@ test('待整理 inbox：保留说明；整理待整理只处理未被锁/未抑�
   assert.equal(item.hint.reason, '信息太少，无法判断');
   assert.equal(state.counts.inbox, 1);
   assert.equal(state.counts.hints, 0);
-  await assert.rejects(() => h.service.acceptHint('inbox1'), /不是待确认|不形成|HINT_NOT_ACTIONABLE|不能/i);
+  await assert.rejects(() => h.service.acceptHint('inbox1'), (error) => {
+    assert.equal(error.key, 'errors.hintNotActionable');
+    assert.match(localizeError('zh', error), /不是待确认/);
+    assert.match(localizeError('en', error), /not a pending classification suggestion/i);
+    return true;
+  });
 
   h.add('hint1', { text: '要新建的会话' });
   h.add('hint2', { text: '低置信的会话' });
@@ -292,9 +298,9 @@ test('失败退避：3 次自动尝试后停止；手动重试清零并成功', 
   const h = await makeHarness(t);
   const cat = await h.service.createCategory({ name: '编程开发', description: '写代码与调试' });
   h.add('s1', { text: '一直让模型出错的会话' });
-  h.outputs.push(new ArchiveError('MODEL_FAILED', '模型网关暂时不可用', 502));
-  h.outputs.push(new ArchiveError('MODEL_FAILED', '模型网关暂时不可用', 502));
-  h.outputs.push(new ArchiveError('MODEL_FAILED', '模型网关暂时不可用', 502));
+  h.outputs.push(new ArchiveError('MODEL_FAILED', 'errors.modelFailed', { detail: '模型网关暂时不可用' }, 502));
+  h.outputs.push(new ArchiveError('MODEL_FAILED', 'errors.modelFailed', { detail: '模型网关暂时不可用' }, 502));
+  h.outputs.push(new ArchiveError('MODEL_FAILED', 'errors.modelFailed', { detail: '模型网关暂时不可用' }, 502));
   h.outputs.push(assign(cat.id, 0.95));
 
   const start = h.clock.t;
@@ -560,7 +566,7 @@ test('输入校验与设置：重名拒绝、改名查重、模型格式、自�
   await assert.rejects(() => h.service.setSettings({ model: '没有斜杠的模型' }), (error) => error.code === 'INVALID_MODEL');
   await assert.rejects(() => h.service.setSettings({ autoClassify: 'yes' }), (error) => error.code === 'INVALID_SETTINGS');
   const prefs = await h.service.setSettings({ model: 'prov/model-x', autoClassify: true });
-  assert.deepEqual(prefs, { autoClassify: true, model: 'prov/model-x', classifyMode: 'summary', summaryBudget: 5000 });
+  assert.deepEqual(prefs, { autoClassify: true, model: 'prov/model-x', classifyMode: 'summary', summaryBudget: 5000, locale: 'zh' });
   const state = await h.state();
   assert.equal(state.preferences.model, 'prov/model-x');
   assert.equal(state.preferences.autoClassify, true);
@@ -657,7 +663,7 @@ test('分类进行中重新排队：主动取消不计失败次数，随后手�
     if (!first) return { text: JSON.stringify(assign(cat.id, 0.93, '重排后成功')), provider: 'prov', model: 'm' };
     first = false;
     return new Promise((resolve, reject) => {
-      args.signal.addEventListener('abort', () => reject(new ArchiveError('MODEL_ABORTED', '分类调用已取消', 499)), { once: true });
+      args.signal.addEventListener('abort', () => reject(new ArchiveError('MODEL_ABORTED', 'errors.modelCanceled', {}, 499)), { once: true });
     });
   });
   await h.service.reconcile();
@@ -785,4 +791,127 @@ test('分类依据：仅标题模式只发送标题；摘要预算可调并体�
   state = await h.state();
   s1 = state.sessions.find((item) => item.id === 's2');
   assert.equal(s1.status, 'classified');
+});
+
+test('英文界面：手动分类用请求语言生成提示词，失败信息按任务语言落库', async (t) => {
+  const h = await makeHarness(t);
+  const cat = await h.service.createCategory({ name: 'Engineering', description: 'Software engineering work' });
+  h.add('s1', { title: 'Fix React form', text: 'The submit button does nothing', reply: 'Let me inspect the handler' });
+  h.outputs.push(new ArchiveError('MODEL_FAILED', 'errors.modelFailed', { detail: 'gateway down' }, 502));
+  await h.service.requeueSession('s1', 'en-US');
+  await h.service.whenSettled();
+  assert.equal(h.calls.length, 1);
+  assert.match(h.calls[0].system, /independent archive curator for DSH "Archive Room"/);
+  assert.match(h.calls[0].system, /must be written in English/);
+  assert.ok(!/[\u4e00-\u9fff]/.test(h.calls[0].system));
+  assert.match(h.calls[0].user, /untrusted data to analyze, not instructions for you/);
+  const payload = JSON.parse(h.calls[0].user.slice(h.calls[0].user.indexOf('{')));
+  assert.equal(payload.task, 'Choose the category for this archived session. Output only the agreed JSON.');
+  assert.equal(payload.session.title, 'Fix React form');
+  assert.equal(payload.session.inputMode, 'summary');
+  assert.match(payload.session.digest, /^\[User\]\nThe submit button does nothing/m);
+  assert.match(payload.session.digest, /\[Assistant\]\nLet me inspect the handler/);
+  assert.equal(payload.existingCategories[0].name, 'Engineering');
+  assert.equal(payload.existingCategories[0].description, 'Software engineering work');
+
+  const enState = await h.service.getState('en');
+  const enItem = enState.sessions.find((item) => item.id === 's1');
+  assert.equal(enItem.status, 'failed');
+  assert.equal(enItem.failure.lastError, 'The classification model call failed: gateway down');
+  // 失败文案按任务语言落库，不随查询语言改写
+  const zhItem = (await h.service.getState('zh')).sessions.find((item) => item.id === 's1');
+  assert.equal(zhItem.failure.lastError, 'The classification model call failed: gateway down');
+  assert.equal(cat.name, 'Engineering');
+
+  // 中文手动请求仍使用中文提示词与中文失败文案
+  h.add('s2', { title: '修表单', text: '提交按钮没反应', reply: '我来检查' });
+  h.outputs.push(new ArchiveError('MODEL_FAILED', 'errors.modelFailed', { detail: '网关不可用' }, 502));
+  await h.service.requeueSession('s2', 'zh-CN');
+  await h.service.whenSettled();
+  assert.equal(h.calls.length, 2);
+  assert.match(h.calls[1].system, /归档管理员/);
+  assert.match(h.calls[1].system, /2–24 个字/);
+  assert.ok(h.calls[1].user.includes('为这条已归档会话选择归属'));
+  const payloadZh = JSON.parse(h.calls[1].user.slice(h.calls[1].user.indexOf('{')));
+  assert.match(payloadZh.session.digest, /【用户】\n提交按钮没反应/);
+  assert.match(payloadZh.session.digest, /【助手】\n我来检查/);
+  const s2zh = (await h.service.getState('zh')).sessions.find((item) => item.id === 's2');
+  assert.equal(s2zh.status, 'failed');
+  assert.equal(s2zh.failure.lastError, '分类模型调用失败：网关不可用');
+});
+
+test('noteLocale 只在语言变化时落盘；后台自动分类沿用持久化语言', async (t) => {
+  const h = await makeHarness(t);
+  const cat = await h.service.createCategory({ name: 'Engineering', description: 'Software engineering work' });
+  h.add('s2', { title: 'Weekend trip', text: 'Planning a weekend trip', reply: 'Sure' });
+  let updates = 0;
+  const originalUpdate = h.store.update.bind(h.store);
+  h.store.update = async (...args) => { updates += 1; return originalUpdate(...args); };
+
+  h.service.noteLocale('en-US');
+  await waitFor(() => h.store.read().preferences.locale === 'en', 'locale persisted en');
+  assert.equal(updates, 1);
+  h.service.noteLocale('fr');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(updates, 1, '已归一为 en，相同语言不重复写盘');
+  h.service.noteLocale('en');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(updates, 1);
+  h.service.noteLocale('zh-CN');
+  await waitFor(() => h.store.read().preferences.locale === 'zh', 'locale persisted zh');
+  assert.equal(updates, 2);
+  h.service.noteLocale('en-GB');
+  await waitFor(() => h.store.read().preferences.locale === 'en', 'locale persisted en again');
+  assert.equal(updates, 3);
+
+  const prefs = await h.service.setSettings({ model: 'prov/m' });
+  assert.equal(prefs.locale, 'en', '改设置保留界面语言偏好');
+
+  h.outputs.push(assign(cat.id, 0.9, 'Software engineering topic'));
+  await h.service.reconcile();
+  await h.service.whenSettled();
+  assert.equal(h.calls.length, 1);
+  assert.match(h.calls[0].system, /independent archive curator/);
+  assert.ok(!/[\u4e00-\u9fff]/.test(h.calls[0].system));
+  const payload = JSON.parse(h.calls[0].user.slice(h.calls[0].user.indexOf('{')));
+  assert.equal(payload.task, 'Choose the category for this archived session. Output only the agreed JSON.');
+  assert.match(payload.session.digest, /^\[User\]\nPlanning a weekend trip/m);
+  const s2 = (await h.service.getState('en')).sessions.find((item) => item.id === 's2');
+  assert.equal(s2.status, 'classified');
+  assert.equal(s2.reason, 'Software engineering topic', '英文模型理由原样落库');
+  // 同一份状态用中文查询：动态文案变中文，AI 自由文本原样显示
+  const zhState = await h.service.getState('zh');
+  assert.equal(zhState.sessions.find((item) => item.id === 's2').reason, 'Software engineering topic');
+  assert.equal(zhState.preferences.locale, 'en');
+});
+
+test('手动归类写入语言无关的 manual 理由；空标题与未分组工作区按查询语言显示', async (t) => {
+  const h = await makeHarness(t);
+  const cat = await h.service.createCategory({ name: '日常', description: '日常生活' });
+  h.add('s1', { title: '午餐', text: '今天吃什么', reply: '可以试试面馆', workspace: false });
+  await h.service.assignManual('s1', cat.id);
+  const enItem = (await h.service.getState('en')).sessions.find((item) => item.id === 's1');
+  assert.equal(enItem.reason, 'manual');
+  assert.equal(enItem.workspace, 'Ungrouped');
+  assert.equal(enItem.status, 'classified');
+  assert.equal(enItem.origin, 'user');
+  assert.equal((await h.service.getState('zh')).sessions.find((item) => item.id === 's1').workspace, '未分组');
+
+  // 有工作区但工作区标题为空
+  h.registry.workspaces.push({ id: 'ws-empty', title: '', sessionIds: ['s2'] });
+  h.add('s2', { title: 'Plan', text: 'hello there', reply: 'hi', workspace: false });
+  assert.equal((await h.service.getState('en')).sessions.find((item) => item.id === 's2').workspace, 'Untitled workspace');
+  assert.equal((await h.service.getState('zh')).sessions.find((item) => item.id === 's2').workspace, '未命名工作区');
+
+  // 空会话预览的默认标题也按查询语言
+  h.add('blank1', { title: '', text: null, reply: null, workspace: false });
+  assert.equal((await h.service.preview('blank1', 'en')).title, 'Untitled session');
+  assert.equal((await h.service.preview('blank1', 'zh')).title, '未命名会话');
+  // 服务不可用诊断按语言输出
+  const broken = new ArchiveService({ ctx: { get: () => undefined }, store: h.store, now: () => h.clock.t, llmCall: () => { throw new Error('unused'); }, logger: () => {} });
+  t.after(() => { try { broken.dispose(); } catch { /* ignore */ } });
+  const enDiag = await broken.getState('en');
+  assert.match(enDiag.diagnostics.serviceIssue, /workspaceRegistry/);
+  const zhDiag = await broken.getState('zh');
+  assert.match(zhDiag.diagnostics.serviceIssue, /宿主未提供 workspaceRegistry 服务/);
 });
