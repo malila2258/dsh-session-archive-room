@@ -99,7 +99,7 @@
 ## 开发
 
 ```bash
-npm test          # node --test test/*.test.mjs（83 项）
+npm test          # node --test test/*.test.mjs（84 项）
 npm run check     # 对入口、服务端模块与客户端脚本做 node --check
 ```
 

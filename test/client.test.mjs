@@ -13,7 +13,7 @@ function loadPlugin(options = {}) {
   if (options.fetch) sandbox.fetch = options.fetch;
   vm.runInNewContext(source, sandbox, { filename: 'client.js' });
   assert.ok(captured, 'client registers with window.__ModuleLoader__');
-  const reactStub = { createElement: function (type, props) { return { type: type, props: props || {} }; }, useState: function (v) { return [v, function () {}]; }, useEffect: function () {}, useCallback: function (fn) { return fn; }, useRef: function (v) { return { current: v }; }, useMemo: function (fn) { return fn(); } };
+  const reactStub = { createElement: function (type, props) { const next = Object.assign({}, props || {}); const children = Array.prototype.slice.call(arguments, 2); if (children.length > 0) next.children = children.length === 1 ? children[0] : children; return { type: type, props: next }; }, useState: function (v) { return [v, function () {}]; }, useEffect: function () {}, useCallback: function (fn) { return fn; }, useRef: function (v) { return { current: v }; }, useMemo: function (fn) { return fn(); } };
   const plugin = captured.factory(function (id) { assert.equal(id, 'react'); return reactStub; });
   return { captured, plugin, reactStub };
 }
@@ -370,4 +370,37 @@ test('手动语言偏好覆盖界面与日期格式，但请求头仍上报宿�
   assert.equal(t.formatRelativeTime(Date.UTC(2026, 0, 15, 12), Date.UTC(2026, 1, 20, 12)), '1月15日');
   await t.apiRequest('/state');
   assert.equal(calls[1].init.headers['x-dsh-locale'], 'zh');
+});
+
+test('设置弹窗：标题与保存栏固定，正文在独立滚动区，互不覆盖', () => {
+  const { plugin } = loadPlugin();
+  const h = makeCtx({ locale: makeLocale('zh') });
+  plugin.apply(h.ctx);
+  const t = plugin.__test;
+  const tree = t.SettingsModal({
+    prefs: { autoClassify: false, classifyMode: 'summary', summaryBudget: 5000, model: '', language: 'zh' },
+    models: { loading: false, list: [], error: '' },
+    onLoadModels: function () {}, onClose: function () {}, onSaved: function () {},
+  });
+  assert.equal(tree.props.className, 'dsar-modalSettings', '设置弹窗使用独立布局，不改其他弹窗的滚动方式');
+  assert.ok(tree.props.children.length >= 2);
+  const form = tree.props.children[1];
+  assert.equal(form.props.className, 'dsar-formLayout');
+  const scroll = form.props.children[0];
+  const bottom = form.props.children[1];
+  assert.equal(scroll.props.className, 'dsar-formScroll');
+  assert.equal(bottom.props.className, 'dsar-formBottom');
+  function contains(node, predicate) {
+    if (!node || typeof node !== 'object') return false;
+    if (predicate(node)) return true;
+    const kids = node.props && node.props.children;
+    return Array.isArray(kids) ? kids.some(function (child) { return contains(child, predicate); }) : contains(kids, predicate);
+  }
+  assert.ok(contains(scroll, function (node) { return node.props && node.props.id === 'dsar-language'; }), '语言选择在可滚动正文内');
+  assert.ok(contains(bottom, function (node) { return node.props && node.props.className === 'dsar-modalFoot'; }), '取消与保存按钮在固定底栏内');
+  assert.ok(!contains(scroll, function (node) { return node.props && node.props.className === 'dsar-modalFoot'; }), '保存按钮不随正文滚走');
+  const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8');
+  assert.ok(source.includes('.dsar-modalSettings{max-height:100%;overflow:hidden;padding-bottom:0}'));
+  assert.ok(source.includes('.dsar-formScroll{display:flex;flex-direction:column;gap:11px;flex:1 1 auto;min-height:0;overflow-y:auto'));
+  assert.ok(source.includes('.dsar-formBottom{flex:none;'));
 });

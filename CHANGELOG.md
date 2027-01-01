@@ -5,18 +5,20 @@
 ### English
 
 - **Bilingual UI with a manual selector**: the Archive Room panel, sidebar entry, dialogs, toasts, and empty/error states follow the host locale by default (Chinese when DSH is Chinese; English on every other host language). **Settings → Interface language** adds **Follow DSH / Simplified Chinese / English**; the saved choice (`preferences.language`: `auto` / `zh` / `en`, default `auto`) overrides the host locale for plugin copy, errors, dates, and classifier output language immediately after saving, while existing category names, descriptions, and reasons stay as written.
+- **Settings dialog layout**: the header and the Cancel / Save action bar stay fixed while only the form body scrolls, so Save remains visible and reachable on shorter screens and with a long model list. It no longer scrolls away with the form, and the action bar does not overlap body copy.
 - **Localized server responses**: a new `x-dsh-locale` request header (`zh*` → Chinese, anything else → English) reports the host locale. The effective language prefers a manually pinned plugin language and otherwise follows the host; responses keep the same error `code` and HTTP status. Unknown internal errors now return a generic localized message and log details instead of leaking them. Requests without the header still receive Chinese for 0.2.0 compatibility and do not change any preference.
 - **Bilingual AI classification**: prompts and the required output language follow the effective interface language. Manual classification uses the request language; background auto-classification uses the persisted effective language (`preferences.locale`, updated only when it changes; pinned languages are not overwritten by host reports). Failure messages are stored in the task language. The JSON contract, field names, and thresholds are unchanged; English prompts ask for English names, descriptions, and reasons. Digest role labels and truncation markers are localized, while the content fingerprint is unchanged.
 - **Limits and portability**: category names now accept up to 48 characters (was 24) and descriptions up to 240 (was 120). Manual assignments store the language-neutral reason `manual`; the client localizes it and still understands legacy `手动归类` records. AI-generated titles, category names, descriptions, and reasons are shown as written.
-- **Packaging and docs**: added `locale/zh.json`, `locale/en.json`, `README.en.md`, and `DESIGN.en.md`; the client now injects `@deepseek-ai/dsh-client-locale`; the test suite grew from 62 to 83 tests.
+- **Packaging and docs**: added `locale/zh.json`, `locale/en.json`, `README.en.md`, and `DESIGN.en.md`; the client now injects `@deepseek-ai/dsh-client-locale`; the test suite grew from 62 to 84 tests.
 
 ### 中文
 
 - **界面中英双语并可手动选择**：归档室主面板、侧栏入口、弹窗、toast、空态与错误提示默认跟随宿主界面语言（DSH 为中文时显示中文，其他宿主语言一律回退英文）。**设置 → 界面语言** 提供 **跟随 DSH / 简体中文 / English** 三档，选择保存在 `preferences.language`（`auto` / `zh` / `en`，旧状态默认 `auto`）；保存后本面板、错误提示、日期格式与分类员输出语言立即切换，已有的分区名、说明与理由保持原样。
+- **设置弹窗布局**：标题栏与「取消 / 保存设置」操作栏固定，只有中间的表单正文独立滚动；在较矮屏幕或模型列表较长时，保存按钮也始终可见、可点，不再随正文滚走，也不会覆盖正文。
 - **服务端响应本地化**：新增 `x-dsh-locale` 请求头（`zh*` 中文，其余英文）上报宿主语言；有效语言优先取插件里手动固定的语言，否则跟随宿主，控制用户可见的错误消息、诊断、默认标题与模型标签；错误 `code` 与 HTTP 状态码保持不变。未知内部错误统一返回本地化的通用提示，原始细节只写日志、不再回传。不带该请求头的请求仍按中文输出（兼容 0.2.0），且不会改写语言偏好。
 - **AI 分类双语**：系统/用户提示词与要求模型输出的语言跟随有效界面语言。手动分类使用请求语言；后台自动分类使用持久化的有效语言（`preferences.locale`，仅值变化时写盘；固定语言不会被宿主上报覆盖）；失败信息按任务语言落库。JSON 契约、字段名与阈值不变；英文提示词要求英文的名称、说明与理由。摘要角色标签和截断标记按语言输出，内容指纹不变。
 - **上限与可移植性**：分区名称上限由 24 字符提高到 48，说明由 120 提高到 240。手动归类理由改为语言无关的 `manual`，客户端显示时本地化并兼容旧数据的 `手动归类` 记录；AI 生成的标题、分区名、说明与理由原样展示。
-- **打包与文档**：新增 `locale/zh.json`、`locale/en.json`、`README.en.md`、`DESIGN.en.md`；客户端注入新增 `@deepseek-ai/dsh-client-locale`；测试由 62 项增至 83 项。
+- **打包与文档**：新增 `locale/zh.json`、`locale/en.json`、`README.en.md`、`DESIGN.en.md`；客户端注入新增 `@deepseek-ai/dsh-client-locale`；测试由 62 项增至 84 项。
 
 ### 兼容性 / Compatibility
 

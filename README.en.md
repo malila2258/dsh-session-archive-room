@@ -99,7 +99,7 @@ If the companion fork of the session manager plugin is also installed (distribut
 ## Development
 
 ```bash
-npm test          # node --test test/*.test.mjs (83 tests)
+npm test          # node --test test/*.test.mjs (84 tests)
 npm run check     # node --check for the entry, server modules, and client script
 ```
 
