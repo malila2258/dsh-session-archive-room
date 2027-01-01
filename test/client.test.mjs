@@ -334,3 +334,40 @@ test('客户端字典之外没有硬编码中文可见文案', () => {
   assert.ok(!/[\u4e00-\u9fff]/.test(outside), '字典之外不应残留中文字面量');
   assert.ok(source.includes("const LOCALE_HEADER = 'x-dsh-locale';"));
 });
+
+test('手动语言偏好覆盖界面与日期格式，但请求头仍上报宿主语言；切回跟随 DSH 恢复', async () => {
+  const calls = [];
+  const fetchMock = async (url, init) => {
+    calls.push({ url: url, init: init });
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: { reached: true } }) };
+  };
+  const { plugin } = loadPlugin({ lang: 'zh-CN', fetch: fetchMock });
+  const h = makeCtx({ locale: makeLocale('zh') });
+  plugin.apply(h.ctx);
+  const t = plugin.__test;
+  assert.equal(t.translate('nav.title'), '归档室');
+  assert.equal(t.applyLanguagePreference('en'), 'en');
+  assert.equal(t.translate('nav.title'), 'Archive Room');
+  assert.equal(t.translate('settings.languageLabel'), 'Interface language');
+  assert.equal(t.translate('settings.languageZh'), 'Chinese');
+  assert.equal(t.statusInfo({ status: 'inbox' }).text, 'Unsorted');
+  assert.equal(t.formatRelativeTime(Date.UTC(2026, 0, 15, 12), Date.UTC(2026, 1, 20, 12)), 'Jan 15', '手动英文时日期也用英文格式');
+  await t.apiRequest('/state');
+  assert.equal(calls[0].init.headers['x-dsh-locale'], 'zh', '请求头仍上报宿主中文，由服务端按手动偏好回应');
+  assert.equal(t.formatRelativeTime(Date.now(), Date.now()), 'Just now');
+
+  assert.equal(t.applyLanguagePreference('zh'), 'zh');
+  assert.equal(t.translate('nav.title'), '归档室');
+  assert.equal(t.applyLanguagePreference('fr'), 'auto', '未知偏好回退跟随 DSH');
+  assert.equal(t.translate('nav.title'), '归档室');
+
+  t.applyLanguagePreference('en');
+  h.locale.state.active = 'en';
+  assert.equal(t.translate('nav.title'), 'Archive Room', '手动 English 下宿主切换不影响显示');
+  t.applyLanguagePreference('auto');
+  assert.equal(t.translate('nav.title'), 'Archive Room', '跟随 DSH 时随宿主英文');
+  h.locale.state.active = 'zh';
+  assert.equal(t.formatRelativeTime(Date.UTC(2026, 0, 15, 12), Date.UTC(2026, 1, 20, 12)), '1月15日');
+  await t.apiRequest('/state');
+  assert.equal(calls[1].init.headers['x-dsh-locale'], 'zh');
+});

@@ -191,3 +191,18 @@ test('preferences.locale：旧状态默认 zh，en 保留，非法拒绝；分�
   throwsStateIssue(() => validateCategoryDescription('说'.repeat(241)), /240/, /240/);
   throwsStateIssue(() => normalizeState({ ...base, categories: [{ id: 'c1', name: '合法名称', description: '说'.repeat(241), createdBy: 'ai', createdAt: 1, updatedAt: 1 }] }), /不能超过 240/, /exceed 240/);
 });
+
+test('preferences.language：旧状态缺省 auto，保留手动选择，非法值拒绝', () => {
+  const base = emptyState();
+  assert.equal(base.preferences.language, 'auto');
+  const legacy = normalizeState({ ...base, preferences: { autoClassify: true, model: 'prov/x', classifyMode: 'summary', summaryBudget: 5000, locale: 'en' } });
+  assert.equal(legacy.preferences.language, 'auto', '旧状态缺 language 按 auto 跟随宿主');
+  assert.equal(legacy.preferences.locale, 'en');
+  for (const language of ['auto', 'zh', 'en']) {
+    const normalized = normalizeState({ ...base, preferences: { language, locale: 'zh' } });
+    assert.equal(normalized.preferences.language, language);
+  }
+  throwsStateIssue(() => normalizeState({ ...base, preferences: { language: 'fr' } }), /preferences\.language 只能是 auto、zh 或 en/, /preferences\.language must be auto, zh, or en/);
+  throwsStateIssue(() => normalizeState({ ...base, preferences: { language: null } }), /只能是 auto、zh 或 en/, /must be auto, zh, or en/);
+  throwsStateIssue(() => normalizeState({ ...base, preferences: { language: 'zh ' } }), /只能是 auto、zh 或 en/, /must be auto, zh, or en/);
+});

@@ -9,7 +9,7 @@ A standalone management panel for archived sessions in DSH (DeepSeek Harness), w
 ## What it provides
 
 - **Standalone Archive Room page**: an "Archive Room" panel in the main area plus an "Archive Room" entry in the sidebar. Browse All archived / Needs confirmation / Needs sorting / a specific category, search, open a plain-text preview, restore, or restore and open.
-- **Interface language follows DSH**: Chinese when DSH is in Chinese; English when the host is in English or any other language (with English as the fallback). Interface copy, server-side errors and diagnostics, the AI classification prompt, and the language the model is asked to write in all switch together. There is no separate language switch inside the plugin.
+- **Interface language can follow DSH or be chosen manually**: by default it follows DSH (Chinese when the host is in Chinese; English for any other host language, as the fallback). You can also pin it to "Simplified Chinese" or "English" under **Settings → Interface language** in Archive Room. Switching changes this panel, server-side errors and diagnostics, the AI classification prompt, and the language the model is asked to write in all together; existing category names, descriptions, and reasons stay as written. The choice is stored in the local state file, and older state files default to "Follow DSH".
 - **Optional AI classifier (off by default)**: no model is called until you turn on "Auto-organize" in Settings. Once enabled, it processes archived sessions in the background, deciding to file a session into an existing category, suggest a new category, or move it to "Needs sorting". It uses a dedicated system prompt and a one-off model call; it never enters a chat conversation and has no tools.
 - **Two classification inputs**:
   - **Conversation summary** (default): sends the title, workspace name, and a bounded conversation digest. The digest character budget is configurable (500–30000, default 5000).
@@ -35,7 +35,7 @@ Whether archived rows in the sidebar are hidden, and whether the "More actions �
    - Suggestion to create a category: edit the name and description before "Accept and create", or file into an existing category instead. If a category with that name already exists (or you rename it to an existing name), the card says so and changes the action to "Accept and use existing"; accepting reuses that category without creating a duplicate or overwriting its description.
    - You can also ignore a suggestion (recorded as a hold, so it is not auto-classified again) or view its preview.
 5. **Needs sorting** holds unassigned sessions, ignored ones, sessions whose category was deleted, failed classifications, and sessions whose content changed and needs reclassification. The "Sort pending" button at the top hands these (excluding sessions with pending suggestions, held or deleted-category sessions, and sessions currently queued / being classified) to the classifier manually.
-6. **Settings**: auto-organize toggle (**off by default**; auto-classification only runs after you turn it on), classification input (conversation summary / session title only), digest character budget (500–30000, default 5000, used only in summary mode), and classification model (leave empty to follow the host default, or pin `provider/model`). If the model is unavailable it reports an error instead of silently switching models. Manual moves and manual "Send to classifier" always work, regardless of the auto-organize toggle.
+6. **Settings**: interface language (Follow DSH / Simplified Chinese / English, default Follow DSH; saving switches this panel immediately and decides the language used by future AI classifications), auto-organize toggle (**off by default**; auto-classification only runs after you turn it on), classification input (conversation summary / session title only), digest character budget (500–30000, default 5000, used only in summary mode), and classification model (leave empty to follow the host default, or pin `provider/model`). If the model is unavailable it reports an error instead of silently switching models. Manual moves and manual "Send to classifier" always work, regardless of the auto-organize toggle.
 
 ## Installation
 
@@ -99,7 +99,7 @@ If the companion fork of the session manager plugin is also installed (distribut
 ## Development
 
 ```bash
-npm test          # node --test test/*.test.mjs (78 tests)
+npm test          # node --test test/*.test.mjs (83 tests)
 npm run check     # node --check for the entry, server modules, and client script
 ```
 
@@ -137,7 +137,7 @@ README.en.md           English README
 - Classification quality depends on the chosen model and category descriptions; low-confidence results go to you for confirmation instead of being saved automatically.
 - Single-machine, local state file only; no multi-user or cloud sync.
 - Written for DSH 0.4.0-rc.2; the host is still a release candidate, so interface changes may require adaptation.
-- No in-plugin language switch: the interface follows DSH. If DSH is in a language other than Chinese or English, the plugin falls back to English while the rest of DSH may show its own fallback.
+- With "Follow DSH" (the default), if DSH is in a language other than Chinese or English the plugin falls back to English while the rest of DSH may show its own fallback. You can pin Chinese or English manually in Settings if you prefer.
 
 ## Acknowledgements
 

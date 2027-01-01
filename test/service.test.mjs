@@ -566,7 +566,7 @@ test('输入校验与设置：重名拒绝、改名查重、模型格式、自�
   await assert.rejects(() => h.service.setSettings({ model: '没有斜杠的模型' }), (error) => error.code === 'INVALID_MODEL');
   await assert.rejects(() => h.service.setSettings({ autoClassify: 'yes' }), (error) => error.code === 'INVALID_SETTINGS');
   const prefs = await h.service.setSettings({ model: 'prov/model-x', autoClassify: true });
-  assert.deepEqual(prefs, { autoClassify: true, model: 'prov/model-x', classifyMode: 'summary', summaryBudget: 5000, locale: 'zh' });
+  assert.deepEqual(prefs, { autoClassify: true, model: 'prov/model-x', classifyMode: 'summary', summaryBudget: 5000, locale: 'zh', language: 'auto' });
   const state = await h.state();
   assert.equal(state.preferences.model, 'prov/model-x');
   assert.equal(state.preferences.autoClassify, true);
@@ -914,4 +914,81 @@ test('手动归类写入语言无关的 manual 理由；空标题与未分组工
   assert.match(enDiag.diagnostics.serviceIssue, /workspaceRegistry/);
   const zhDiag = await broken.getState('zh');
   assert.match(zhDiag.diagnostics.serviceIssue, /宿主未提供 workspaceRegistry 服务/);
+});
+
+test('手动语言偏好：固定中文或 English，切回跟随 DSH 恢复宿主语言并校验非法值', async (t) => {
+  const h = await makeHarness(t);
+  assert.equal(h.store.read().preferences.language, 'auto');
+  assert.equal(h.service.effectiveLocale('zh-CN'), 'zh');
+  assert.equal(h.service.effectiveLocale('en-US'), 'en');
+  assert.equal(h.service.effectiveLocale('fr'), 'en');
+
+  const en = await h.service.setSettings({ language: 'en' }, 'zh-CN');
+  assert.equal(en.language, 'en');
+  assert.equal(en.locale, 'en');
+  assert.equal(h.service.effectiveLocale('zh-CN'), 'en', '手动 English 优先于中文宿主');
+  // 宿主上报中文不应覆盖手动固定
+  h.service.noteLocale('zh-CN');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(h.store.read().preferences.locale, 'en');
+  assert.equal(h.store.read().preferences.language, 'en');
+  // 改其他设置保留手动语言
+  const other = await h.service.setSettings({ model: 'prov/x' }, 'zh-CN');
+  assert.equal(other.language, 'en');
+  assert.equal(other.locale, 'en');
+
+  // 切回跟随 DSH：恢复当前宿主语言 zh
+  const auto = await h.service.setSettings({ language: 'auto' }, 'zh-CN');
+  assert.equal(auto.language, 'auto');
+  assert.equal(auto.locale, 'zh');
+  assert.equal(h.service.effectiveLocale('zh-CN'), 'zh');
+  assert.equal(h.service.effectiveLocale('en-GB'), 'en');
+  h.service.noteLocale('en-GB');
+  await waitFor(() => h.store.read().preferences.locale === 'en', 'auto locale follows host');
+  assert.equal(h.store.read().preferences.language, 'auto');
+
+  // 固定中文后，宿主上报英文不改写
+  const zh = await h.service.setSettings({ language: 'zh' }, 'en-US');
+  assert.equal(zh.language, 'zh');
+  assert.equal(zh.locale, 'zh');
+  h.service.noteLocale('en-US');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(h.store.read().preferences.locale, 'zh');
+  assert.equal(h.service.effectiveLocale('en-US'), 'zh');
+
+  for (const bad of ['fr', 'ZH', 'auto ', null, 42]) {
+    await assert.rejects(() => h.service.setSettings({ language: bad }, 'zh-CN'), (error) => {
+      assert.equal(error.code, 'INVALID_LANGUAGE');
+      assert.equal(localizeError('zh', error), '界面语言只能是 auto、zh 或 en');
+      assert.equal(localizeError('en', error), 'Interface language must be auto, zh, or en');
+      return true;
+    });
+    assert.equal(h.store.read().preferences.language, 'zh', '非法值不改偏好');
+    assert.equal(h.store.read().preferences.locale, 'zh');
+  }
+  const state = await h.service.getState();
+  assert.equal(state.preferences.language, 'zh');
+  assert.equal(state.preferences.locale, 'zh');
+});
+
+test('手动 English 后后台自动分类按英文提示词与英文摘要输出，不受宿主中文影响', async (t) => {
+  const h = await makeHarness(t);
+  const cat = await h.service.createCategory({ name: 'Engineering', description: 'Software engineering work' });
+  await h.service.setSettings({ language: 'en' }, 'zh-CN');
+  h.add('s-manual-en', { title: 'Trip planning', text: 'Plan a weekend trip', reply: 'Sure' });
+  h.outputs.push(assign(cat.id, 0.9, 'Weekend planning'));
+  await h.service.reconcile();
+  await h.service.whenSettled();
+  assert.equal(h.calls.length, 1);
+  assert.match(h.calls[0].system, /independent archive curator for DSH "Archive Room"/);
+  assert.ok(!/[\u4e00-\u9fff]/.test(h.calls[0].system));
+  const payload = JSON.parse(h.calls[0].user.slice(h.calls[0].user.indexOf('{')));
+  assert.equal(payload.task, 'Choose the category for this archived session. Output only the agreed JSON.');
+  assert.match(payload.session.digest, /^\[User\]\nPlan a weekend trip/m);
+  const st = await h.service.getState('zh');
+  const item = st.sessions.find((entry) => entry.id === 's-manual-en');
+  assert.equal(item.status, 'classified');
+  assert.equal(item.reason, 'Weekend planning');
+  assert.equal(st.preferences.language, 'en');
+  assert.equal(st.preferences.locale, 'en');
 });

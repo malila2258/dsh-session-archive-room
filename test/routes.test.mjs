@@ -46,7 +46,7 @@ function makeFakeService(overrides = {}) {
     mergeCategories: async (patch) => { calls.push(['mergeCategories', patch]); },
     deleteCategory: async (categoryId) => { calls.push(['deleteCategory', categoryId]); },
     reorderCategories: async (categoryIds) => { calls.push(['reorderCategories', categoryIds]); return categoryIds; },
-    setSettings: async (patch) => { calls.push(['setSettings', patch]); return { autoClassify: patch.autoClassify ?? false, model: patch.model ?? '', classifyMode: patch.classifyMode ?? 'summary', summaryBudget: patch.summaryBudget ?? 5000 }; },
+    setSettings: async (patch, hostLocale) => { calls.push(['setSettings', patch, hostLocale]); return { autoClassify: patch.autoClassify ?? false, model: patch.model ?? '', classifyMode: patch.classifyMode ?? 'summary', summaryBudget: patch.summaryBudget ?? 5000, language: patch.language ?? 'auto' }; },
     ...overrides,
   };
   return { service, calls };
@@ -154,11 +154,11 @@ test('GET state/models 与 POST 预览、归类、重新分类、恢复、建议
   assert.equal(res.status, 400);
 
   res = await invoke(handler, { method: 'POST', path: '/settings', body: { autoClassify: true } });
-  assert.deepEqual(res.json.data, { autoClassify: true, model: '', classifyMode: 'summary', summaryBudget: 5000 });
+  assert.deepEqual(res.json.data, { autoClassify: true, model: '', classifyMode: 'summary', summaryBudget: 5000, language: 'auto' });
   res = await invoke(handler, { method: 'POST', path: '/settings', body: { model: 'prov/model-x', classifyMode: 'title', summaryBudget: 8000 } });
-  assert.deepEqual(res.json.data, { autoClassify: false, model: 'prov/model-x', classifyMode: 'title', summaryBudget: 8000 });
+  assert.deepEqual(res.json.data, { autoClassify: false, model: 'prov/model-x', classifyMode: 'title', summaryBudget: 8000, language: 'auto' });
   res = await invoke(handler, { method: 'POST', path: '/settings', body: {} });
-  assert.deepEqual(res.json.data, { autoClassify: false, model: '', classifyMode: 'summary', summaryBudget: 5000 });
+  assert.deepEqual(res.json.data, { autoClassify: false, model: '', classifyMode: 'summary', summaryBudget: 5000, language: 'auto' });
 
   assert.deepEqual(calls.map((call) => call[0]), [
     'preview', 'assignManual', 'requeueSession', 'requeueInbox', 'unarchiveSession', 'acceptHint', 'ignoreHint',
@@ -168,9 +168,9 @@ test('GET state/models 与 POST 预览、归类、重新分类、恢复、建议
   assert.deepEqual(calls[5], ['acceptHint', 's2', { categoryId: undefined, name: '新名字', description: '新描述' }]);
   assert.deepEqual(calls[9], ['mergeCategories', { fromCategoryId: 'cat_1', targetCategoryId: 'cat_2' }]);
   assert.deepEqual(calls[11], ['reorderCategories', ['cat_2', 'cat_1']]);
-  assert.deepEqual(calls[12], ['setSettings', { autoClassify: true, model: undefined, classifyMode: undefined, summaryBudget: undefined }]);
-  assert.deepEqual(calls[13], ['setSettings', { autoClassify: undefined, model: 'prov/model-x', classifyMode: 'title', summaryBudget: 8000 }]);
-  assert.deepEqual(calls[14], ['setSettings', { autoClassify: undefined, model: undefined, classifyMode: undefined, summaryBudget: undefined }]);
+  assert.deepEqual(calls[12], ['setSettings', { autoClassify: true, model: undefined, classifyMode: undefined, summaryBudget: undefined, language: undefined }, 'zh']);
+  assert.deepEqual(calls[13], ['setSettings', { autoClassify: undefined, model: 'prov/model-x', classifyMode: 'title', summaryBudget: 8000, language: undefined }, 'zh']);
+  assert.deepEqual(calls[14], ['setSettings', { autoClassify: undefined, model: undefined, classifyMode: undefined, summaryBudget: undefined, language: undefined }, 'zh']);
 });
 
 test('业务错误映射可读 JSON：保留状态码和 code，未知错误为 500', async () => {
@@ -266,4 +266,47 @@ test('installRoutes 注册前缀路由并返回 disposer', () => {
   const noop = installRoutes({ get() { return undefined; } }, makeFakeService().service);
   assert.equal(typeof noop, 'function');
   noop();
+});
+
+test('手动语言偏好：有效语言由服务解析，x-dsh-locale 仅上报宿主语言；settings 透传 language 与宿主语言', async () => {
+  const seen = [];
+  const { service } = makeFakeService({
+    effectiveLocale(host) { seen.push(['effectiveLocale', host]); return 'en'; },
+    noteLocale(host) { seen.push(['noteLocale', host]); },
+    getState: async (locale) => { seen.push(['getState', locale]); return { locale: locale }; },
+    preview: async (sessionId, locale) => { seen.push(['preview', sessionId, locale]); throw new ArchiveError('NOT_ARCHIVED', 'errors.notArchived', {}, 409); },
+    setSettings: async (patch, hostLocale) => { seen.push(['setSettings', patch, hostLocale]); return { language: patch.language ?? 'auto', locale: patch.language === 'en' ? 'en' : 'zh' }; },
+  });
+  const handler = createHandler(service);
+  let res = await invoke(handler, { headers: { 'x-dsh-locale': 'zh-CN' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.data, { locale: 'en' });
+  assert.deepEqual(seen.shift(), ['effectiveLocale', 'zh']);
+  assert.deepEqual(seen.shift(), ['noteLocale', 'zh']);
+  assert.deepEqual(seen.shift(), ['getState', 'en'], '返回内容与错误按有效语言 en');
+
+  res = await invoke(handler, { method: 'POST', path: '/preview', body: { sessionId: 's1' }, headers: { 'x-dsh-locale': 'zh-CN' } });
+  assert.equal(res.status, 409);
+  assert.equal(res.json.error.message, 'This session is not currently archived', '宿主中文但手动固定的英文生效');
+  assert.deepEqual(seen.shift(), ['effectiveLocale', 'zh']);
+  assert.deepEqual(seen.shift(), ['noteLocale', 'zh']);
+  assert.deepEqual(seen.shift(), ['preview', 's1', 'en']);
+
+  res = await invoke(handler, { method: 'POST', path: '/settings', body: { language: 'en' }, headers: { 'x-dsh-locale': 'zh-CN' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.data, { language: 'en', locale: 'en' });
+  assert.deepEqual(seen.shift(), ['effectiveLocale', 'zh']);
+  assert.deepEqual(seen.shift(), ['noteLocale', 'zh']);
+  assert.deepEqual(seen.shift(), ['setSettings', { autoClassify: undefined, model: undefined, classifyMode: undefined, summaryBudget: undefined, language: 'en' }, 'zh']);
+
+  // 读取偏好失败时回退宿主语言，不阻断请求
+  seen.length = 0;
+  const { service: fallbackService } = makeFakeService({
+    effectiveLocale() { throw new Error('store unreadable'); },
+    getState: async (locale) => { seen.push(['getState', locale]); return { locale: locale }; },
+  });
+  res = await invoke(createHandler(fallbackService), { headers: { 'x-dsh-locale': 'zh-CN' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.data, { locale: 'zh' });
+  assert.deepEqual(seen.shift(), ['getState', 'zh']);
 });
